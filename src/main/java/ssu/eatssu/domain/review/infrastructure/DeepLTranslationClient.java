@@ -1,6 +1,8 @@
 package ssu.eatssu.domain.review.infrastructure;
 
+import io.micrometer.core.instrument.Counter;
 import lombok.RequiredArgsConstructor;
+import org.apache.hc.core5.http.ConnectionRequestTimeoutException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
@@ -27,6 +29,7 @@ public class DeepLTranslationClient {
     private static final int QUOTA_EXCEEDED_STATUS = 456;
 
     private final RestTemplate deeplRestTemplate;
+    private final Counter deeplConnectionTimeoutCounter;
 
     @Value("${deepl.api-key}")
     private String apiKey;
@@ -60,6 +63,9 @@ public class DeepLTranslationClient {
             }
             throw new BaseException(TRANSLATION_FAILED);
         } catch (ResourceAccessException e) {
+            if (e.getCause() instanceof ConnectionRequestTimeoutException) {
+                deeplConnectionTimeoutCounter.increment();
+            }
             throw new BaseException(TRANSLATION_TIMEOUT);
         } catch (RestClientException e) {
             throw new BaseException(TRANSLATION_FAILED);

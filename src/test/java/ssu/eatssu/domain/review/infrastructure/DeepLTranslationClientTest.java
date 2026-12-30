@@ -1,5 +1,8 @@
 package ssu.eatssu.domain.review.infrastructure;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import org.apache.hc.core5.http.ConnectionRequestTimeoutException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
@@ -13,6 +16,7 @@ import org.springframework.web.client.RestTemplate;
 import ssu.eatssu.domain.user.entity.Language;
 import ssu.eatssu.global.handler.response.BaseException;
 
+import java.net.SocketTimeoutException;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -25,12 +29,14 @@ import static org.mockito.Mockito.mock;
 class DeepLTranslationClientTest {
 
     private RestTemplate restTemplate;
+    private Counter connectionTimeoutCounter;
     private DeepLTranslationClient client;
 
     @BeforeEach
     void setUp() {
         restTemplate = mock(RestTemplate.class);
-        client = new DeepLTranslationClient(restTemplate);
+        connectionTimeoutCounter = new SimpleMeterRegistry().counter("deepl.connections.timeout");
+        client = new DeepLTranslationClient(restTemplate, connectionTimeoutCounter);
         ReflectionTestUtils.setField(client, "apiKey", "test-key");
         ReflectionTestUtils.setField(client, "baseUrl", "https://deepl.test");
     }
@@ -61,6 +67,20 @@ class DeepLTranslationClientTest {
         given(restTemplate.postForObject(any(String.class), any(), eq(DeepLTranslateResponse.class)))
                 .willThrow(new RestClientException("failed"));
         assertThatThrownBy(() -> client.translate("안녕", Language.EN)).isInstanceOf(BaseException.class);
+    }
+
+    @Test
+    void countsOnlyConnectionPoolWaitTimeouts() {
+        given(restTemplate.postForObject(any(String.class), any(), eq(DeepLTranslateResponse.class)))
+                .willThrow(new ResourceAccessException("read timeout", new SocketTimeoutException()));
+        assertThatThrownBy(() -> client.translate("안녕", Language.EN)).isInstanceOf(BaseException.class);
+        assertThat(connectionTimeoutCounter.count()).isZero();
+
+        given(restTemplate.postForObject(any(String.class), any(), eq(DeepLTranslateResponse.class)))
+                .willThrow(new ResourceAccessException("pool timeout",
+                                                       new ConnectionRequestTimeoutException("pool timeout")));
+        assertThatThrownBy(() -> client.translate("안녕", Language.EN)).isInstanceOf(BaseException.class);
+        assertThat(connectionTimeoutCounter.count()).isEqualTo(1);
     }
 
     @Test
